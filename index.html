@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-ETRZgnYB7PuRSCGS29aDVELpHS/EhwOiYaGIDATNTlQ='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https://vktqyguhdgawstlbvwkh.supabase.co; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; manifest-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-JPPjhKQee3N1MVigVJUAAQvUnblc/KASn+tsD/gJRU4='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https://vktqyguhdgawstlbvwkh.supabase.co; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; manifest-src 'self'">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icone-192.png">
 <meta name="theme-color" content="#2b4c9c">
-<!-- Controle Financeiro, app pessoal de Rafael de Freitas. Versão 47, 15/11/2026: Importar grava o que você escolher (lançar ou corrigir), com Desfazer. Publicado no GitHub Pages: https://byrafael12.github.io/controle-financeiro/ -->
+<!-- Controle Financeiro, app pessoal. Versão 48, 30/11/2026: excluir conta fixa, supabase-js 2.119.2 e ajustes no Importar. Publicado no GitHub Pages: https://byrafael12.github.io/controle-financeiro/ -->
 <style>
 /* Layout: app de uso diário. Celular: conteúdo em coluna + menu fixo no rodapé + botão "+".
    Windows (>= 900px): menu na lateral esquerda e conteúdo em grade de duas colunas no Início. */
@@ -648,6 +648,8 @@ div.hb { cursor: default; }
 #impGravadas { margin-top: 18px; display: grid; gap: 8px; }
 .imp-gravada { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); padding-top: 8px; font-size: 14px; }
 .imp-gravada small { display: block; color: var(--muted); font-size: 12px; }
+/* v48: botão de texto que apaga algo fica vermelho */
+.botao.texto.perigo { color: var(--despesa); }
 </style>
 </head>
 <body>
@@ -986,7 +988,7 @@ div.hb { cursor: default; }
       <div class="secao">
         <span class="rotulo">Sobre o app</span>
         <div class="cartao info">
-          <span>Versão 47: lançamentos, categorias, análise, cartões, parcelas, contas fixas, reembolsos, orçamento, comprometido futuro, backup, exportação e uso sem internet.</span>
+          <span>Versão 48: lançamentos, categorias, análise, cartões, parcelas, contas fixas, reembolsos, orçamento, comprometido futuro, backup, exportação e uso sem internet.</span>
           <span>Toque no nome para renomear, no quadrado para trocar a cor, e em "Desativar" para tirar a categoria das listas sem perder os lançamentos antigos.</span>
           <span>Seus dados ficam numa área privada da sua conta: mesmo que você compartilhe o link, ninguém mais vê os lançamentos.</span>
           <span id="infoTotal" class="num"></span>
@@ -1031,6 +1033,7 @@ div.hb { cursor: default; }
       <p class="dica largo">Valor médio e dia de referência para os próximos meses. Salvar aqui não muda lançamentos já feitos.</p>
       <button type="submit" class="botao primario largo" id="fxSalvar">Salvar</button>
       <button type="button" class="botao texto largo" id="fxAlternar">Desativar conta</button>
+      <button type="button" class="botao texto perigo largo" id="fxExcluir" hidden>Excluir conta</button>
     </form>
   </div>
 </div>
@@ -3039,7 +3042,7 @@ function acharDuplicado(tipo, data, centavos, descricao) {
 const IMP_TITULAR = /^RAFAEL\b/i;
 const IMP_ARREDONDAMENTO = 10; // centavos: diferença aceita só em parcela de cartão (arredondamento do banco)
 const IMP_PIX_ENTRE_CONTAS = /\b(rafael de frei|raphaela|paola)/i;
-const IMP_CARTAO_PELO_ARQUIVO = [[/^c6/i, "cartao-c6-bank"], [/^bb/i, "cartao-bb-visa"], [/^santander/i, "cartao-santander"],
+const IMP_CARTAO_PELO_ARQUIVO = [[/^c6/i, "cartao-c6-bank"], [/^bb[ _-]?master/i, "cartao-bb-mastercard"], [/^bb/i, "cartao-bb-visa"], [/^santander/i, "cartao-santander"],
   [/^mercado ?pago/i, "cartao-mercado-pago"], [/^revolut/i, "cartao-revolut"], [/^meliuz/i, "cartao-meliuz"], [/^atacad/i, "cartao-atacadao"]];
 const imp = { arquivo: null, texto: "", tipo: null, itens: [], resultado: null };
 
@@ -3156,7 +3159,7 @@ function compararImportacao(lido, todos, cartaoId, mesFatura) {
   for (const it of lido.itens) {
     if (!it.data || it.valor === null) { if (it.descricao || it.valor !== null) g.duvida.push({ it, motivo: "linha " + it.linha + " sem data ou valor reconhecível" }); continue; }
     if (ehFatura) {
-      if (/^inclus[aã]o de pagamento|^pagamento (recebido|da fatura|efetuado)|^pgto/i.test(it.descricao) && it.valor < 0) { g.ignorado.push({ it, motivo: "pagamento da fatura" }); continue; }
+      if (/^inclus[aã]o de pagamento|^pagamento (recebido|d[ae] fatura|efetuado)|^pgto/i.test(it.descricao) && it.valor < 0) { g.ignorado.push({ it, motivo: "pagamento da fatura" }); continue; }
       if (it.nomeCartao && !IMP_TITULAR.test(it.nomeCartao)) { g.ignorado.push({ it, motivo: "cartão de dependente (" + it.nomeCartao + ")" }); continue; }
     } else if (/^saldo|^s a l d o/i.test(it.descricao) || it.valor === 0) { g.ignorado.push({ it, motivo: "linha de saldo" }); continue; }
     else if (/rende f[aá]cil/i.test(it.descricao)) { g.ignorado.push({ it, motivo: "aplicação automática (Rende Fácil)" }); continue; }
@@ -3541,6 +3544,43 @@ function aoMudarAcaoImp(e) {
   atualizarBotaoGravar();
 }
 
+// v48 (pedido de Rafael em 25/11/2026): excluir conta fixa.
+// Gás e condomínio não podem ser excluídos (alimentam o consumo do gás e a observação do condomínio da v42): só Desativar.
+const FIXAS_SEM_EXCLUIR = [ID_GAS].concat(OBS_REPETE_FIXAS);
+
+// Lançamento ligado a uma conta fixa que ainda existe. Depois de excluir a conta, os pagamentos antigos continuam
+// com o código dela no banco (meses fechados não mudam) e passam a ser tratados como lançamento comum.
+function fixaExiste(id) { return Boolean(id) && estado.contasFixas.some(c => c.id === id); }
+
+function pedirExclusaoFixa(conta) {
+  $("confirmaTexto").textContent = "Excluir a conta fixa?";
+  $("confirmaDetalhe").textContent = conta.descricao + ": sai de Planejar e para de gerar previstas. As previstas ainda não confirmadas, deste mês em diante, " +
+    "são apagadas; os pagamentos já feitos continuam nos lançamentos. Não dá para desfazer pelo app (só restaurando um backup).";
+  $("confirmaSim").textContent = "Excluir conta";
+  $("confirmaGrupo").hidden = true;
+  $("fundoConfirma").hidden = false;
+  $("confirmaSim").focus();
+  $("confirmaSim").onclick = async () => { $("fundoConfirma").hidden = true; await excluirFixa(conta); };
+}
+
+// Apaga as previstas não confirmadas do mês atual em diante (fora de mês fechado) e depois a conta
+async function excluirFixa(conta) {
+  if (FIXAS_SEM_EXCLUIR.includes(conta.id)) return;
+  let apagadas = 0;
+  const ok = await gravarComSeguranca(async () => {
+    const foto = await colecaoLancamentos().where("contaFixaId", "==", conta.id).limit(10000).get();
+    for (const d of foto.docs) {
+      const l = d.data();
+      if (l.status === "prevista" && l.data.slice(0, 7) >= competenciaDeHoje() && !mesFechado(l.competencia)) {
+        await colecaoLancamentos().doc(d.id).delete();
+        apagadas++;
+      }
+    }
+    await colecaoFixas().doc(conta.id).delete();
+  }, "Não consegui excluir a conta fixa.");
+  if (ok) mostrarAviso(conta.descricao + " excluída" + (apagadas ? "; " + apagadas + (apagadas === 1 ? " prevista removida" : " previstas removidas") : ""), null);
+}
+
 // v40: selo e classe das previstas; com a data já passada, vira "Vencida"
 const ICONE_RELOGIO = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.6\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v5l3 2\"/></svg>";
 const ICONE_ALERTA = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.6\" aria-hidden=\"true\"><path d=\"M12 8v5M12 16.5v.5\"/><circle cx=\"12\" cy=\"12\" r=\"9\"/></svg>";
@@ -3576,7 +3616,7 @@ function linhasPendencias() {
     ls.sort((a, b) => ((a.parcela && a.parcela.numero) || 0) - ((b.parcela && b.parcela.numero) || 0));
     return { lanc: ls[0], qtd: ls.length, total: ls.reduce((a, l) => a + l.valorCentavos, 0) };
   }).sort((a, b) => a.lanc.data.localeCompare(b.lanc.data) || a.lanc.descricao.localeCompare(b.lanc.descricao, "pt-BR"));
-  return { faturas: faturasAPagar(), fixas: linhas.filter(x => x.lanc.contaFixaId), revisar: linhas.filter(x => !x.lanc.contaFixaId) };
+  return { faturas: faturasAPagar(), fixas: linhas.filter(x => fixaExiste(x.lanc.contaFixaId)), revisar: linhas.filter(x => !fixaExiste(x.lanc.contaFixaId)) };
 }
 
 function abrirPendencias() {
@@ -3627,14 +3667,14 @@ function atualizarBlocoCredito() {
   const credito = ehCompraNoCredito();
   $("blocoCredito").hidden = !credito;
   // Conta fixa não é parcelada: some o campo de parcelas
-  $("fParcelas").closest(".campo").hidden = Boolean(form.editando && (form.editando.contaFixaId || ehParcelaImportada(form.editando)));
+  $("fParcelas").closest(".campo").hidden = Boolean(form.editando && (fixaExiste(form.editando.contaFixaId) || ehParcelaImportada(form.editando)));
   $("rotuloValor").textContent = credito && parcelasDoForm() > 1 ? "Valor total da compra" : ehParcelaImportada(form.editando) ? "Valor desta parcela" : "Valor";
   atualizarPrevia();
 }
 
 // Só compra nova (ou parcelada lançada no app) é dividida. Parcela vinda da planilha e conta fixa valem 1.
 function parcelasDoForm() {
-  if (form.editando && (form.editando.contaFixaId || ehParcelaImportada(form.editando))) return 1;
+  if (form.editando && (fixaExiste(form.editando.contaFixaId) || ehParcelaImportada(form.editando))) return 1;
   return Math.max(1, Math.min(48, Number($("fParcelas").value) || 1));
 }
 
@@ -3774,7 +3814,7 @@ async function salvarForm(evento) {
   const categoriaId = $("fCategoria").value;
   const credito = ehCompraNoCredito();
   const cartao = credito ? cartaoPorId($("fCartao").value) : null;
-  const ehFixa = Boolean(form.editando && (form.editando.contaFixaId || ehParcelaImportada(form.editando)));
+  const ehFixa = Boolean(form.editando && (fixaExiste(form.editando.contaFixaId) || ehParcelaImportada(form.editando)));
   const nParcelas = credito && !ehFixa ? Number($("fParcelas").value) : 1;
   // Reembolso: despesa reembolsável (parte ou total) ou receita que é reembolso
   const reembolsavel = form.tipo === "despesa" && $("fReemb").checked;
@@ -3967,7 +4007,7 @@ function lancFixasDoMes() {
   for (const l of estado.lancamentos.concat(estado.futuro || [])) {
     if (vistos.has(l.id)) continue;
     vistos.add(l.id);
-    if (l.contaFixaId && l.data.slice(0, 7) === estado.mes) lista.push(l);
+    if (fixaExiste(l.contaFixaId) && l.data.slice(0, 7) === estado.mes) lista.push(l);
   }
   return lista.sort((a, b) => a.data.localeCompare(b.data));
 }
@@ -4078,6 +4118,7 @@ function abrirFixa(conta) {
   $("fxVerLanc").dataset.id = ver ? ver.id : "";
   $("fxAlternar").hidden = !conta;
   $("fxAlternar").textContent = conta && !conta.ativa ? "Reativar conta" : "Desativar conta";
+  $("fxExcluir").hidden = !conta || FIXAS_SEM_EXCLUIR.includes(conta.id); // v48
   $("fxSalvar").textContent = conta ? "Salvar" : "Adicionar conta";
   atualizarCartaoFixa();
   $("fundoFixa").hidden = false;
@@ -4978,6 +5019,7 @@ function ligarEventos() {
     aplicarTipoFixa(null);
   }));
   $("fxAlternar").addEventListener("click", async () => { const conta = fixaAberta; if (!conta) return; fecharFixa(); await alternarFixa(conta); });
+  $("fxExcluir").addEventListener("click", () => { const conta = fixaAberta; if (!conta) return; fecharFixa(); pedirExclusaoFixa(conta); });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("fundoFixa").hidden) fecharFixa(); });
   // Início
   $("topCategorias").addEventListener("click", e => {

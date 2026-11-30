@@ -1,11 +1,11 @@
 # Controle Financeiro
 
-App pessoal de controle financeiro de Rafael de Freitas: receitas, despesas, cartões de crédito, compras parceladas, contas fixas, reembolsos e dashboard mensal.
+App pessoal de controle financeiro: receitas, despesas, cartões de crédito, compras parceladas, contas fixas, reembolsos e dashboard mensal.
 
 ## Como roda hoje (Entrega 5, a partir de out/2026)
 
 - O app é um único arquivo, `index.html` (HTML, CSS e JavaScript, sem framework), publicado no GitHub Pages.
-- Banco de dados e login no [Supabase](https://supabase.com/docs) (PostgreSQL, região São Paulo, plano Free), com a biblioteca oficial `@supabase/supabase-js` 2.118.0 (desde a versão 32), servida pelo próprio site, em `lib/`.
+- Banco de dados e login no [Supabase](https://supabase.com/docs) (PostgreSQL, região São Paulo, plano Free), com a biblioteca oficial `@supabase/supabase-js` 2.119.2 (desde a versão 48), servida pelo próprio site, em `lib/`.
 - Login por e-mail e senha + verificação em duas etapas (TOTP, Google Authenticator), com um único usuário; o cadastro de novas contas está desligado no painel.
 - Cada tabela tem Row Level Security (RLS) forçada: cada pessoa logada só lê e grava as próprias linhas; sem login não há acesso.
 - A chave do Supabase no código é a publishable, feita para ficar em código público. A secret key e a senha do banco nunca entram no repositório.
@@ -66,6 +66,7 @@ App pessoal de controle financeiro de Rafael de Freitas: receitas, despesas, car
 - Editar sem mudar data, cartão, forma de pagamento, total e parcelas (desde a versão 43) mantém o mês da fatura e o valor de cada parcela gravados no banco.
 - Parcela vinda da planilha (compra em andamento): cada parcela restante é cobrada pelo valor cheio, uma por fatura, sem redividir.
 - Contas fixas nascem como previstas (valor médio) e só viram pagas com valor e data confirmados.
+- Excluir conta fixa (desde a versão 48): apaga a conta e as previstas não confirmadas do mês atual em diante; os pagamentos já feitos ficam como lançamentos comuns. Gás e condomínio não podem ser excluídos (só desativados), porque alimentam o consumo do gás e a observação do condomínio.
 - Importar (desde a versão 45; grava desde a versão 47, só o que for escolhido, com Desfazer): casa só data e valor exatos (parcela de cartão aceita até R$ 0,10 de arredondamento); o resto vai para Dúvida. CSV padrão de fatura: `data;descricao;valor;parcela;final_cartao;nome_cartao` (data dd/mm/aaaa, valor 123,45, negativo = pagamento ou crédito, parcela n/N ou vazio); de extrato: `data;descricao;valor` (negativo = saída).
 - Parcelas do cartão hoje (desde a versão 44): compra lançada no app ou vinda da fatura guarda a data da compra em todas as parcelas, e a parcela N cai no mesmo dia, N-1 meses depois; parcela da planilha antiga usa a própria data.
 - Gás Supergasbras (desde a versão 42, a partir de dez/2026): ao confirmar ou editar, consumo em m³ e total faturado em kg são obrigatórios (colunas `consumo_m3` e `faturado_kg`, script `supabase/07`).
