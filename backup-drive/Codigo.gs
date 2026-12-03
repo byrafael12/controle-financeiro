@@ -15,13 +15,18 @@
  *   7. Organiza a pasta: guarda os mensais dos últimos 24 meses e os 16 backups mais recentes (cerca de 8 semanas);
  *      os mais antigos vão para a lixeira do Drive (recuperáveis por 30 dias).
  *
+ * Manter o Supabase ativo (desde 02/12/2026): o plano grátis pausa o projeto quando o banco tem pouca consulta
+ * numa semana. A cada 6 horas, "manterAtivo" entra com o mesmo login do backup, lê 1 linha da tabela config
+ * (só leitura, nada muda) e sai. Falha isolada não manda e-mail; 4 falhas seguidas (1 dia) mandam 1 e-mail.
+ *
  * Configuração (uma vez): Configurações do projeto > Propriedades do script:
  *   EMAIL     e-mail de login do app
  *   SENHA     senha de login do app (fica só nesta conta Google; nunca vai para o GitHub)
  *   PASTA_ID  id da pasta do Drive (o trecho final do endereço da pasta)
  *   TOTP_CHAVE chave de configuração do Google Authenticator (mostrada pelo app ao ativar a
  *              verificação em duas etapas). Com ela o script gera o código de 6 dígitos sozinho.
- * Depois rode uma vez "testarAgora" e uma vez "instalarAgendamento".
+ * Depois rode uma vez "testarAgora" e uma vez "instalarAgendamento" (cria 3 acionadores: backup na segunda,
+ * backup na quinta e manterAtivo a cada 6 horas). Para testar o manterAtivo na hora, rode "manterAtivo".
  */
 
 const SUPABASE_URL = "https://vktqyguhdgawstlbvwkh.supabase.co";
@@ -313,12 +318,48 @@ function marcarUltimoBackup(sessao, quando) {
   if (r.getResponseCode() >= 300) Logger.log("Aviso: não consegui marcar a data do backup no app (código " + r.getResponseCode() + ").");
 }
 
-/** Rode uma vez: cria os agendamentos (toda segunda e quinta-feira, entre 8h e 9h de Brasília) e apaga os anteriores. Rodar de novo não duplica. */
+/**
+ * Agendado a cada 6 horas: uma consulta pequena ao banco, para o Supabase não pausar o projeto por falta de uso.
+ * Entra com o login do backup (senha + código), lê 1 linha da tabela config (a RLS só devolve a do próprio usuário) e sai.
+ * Nada é gravado. Falha isolada fica só no registro; na 4ª falha seguida (cerca de 1 dia) vai 1 e-mail.
+ */
+function manterAtivo() {
+  const props = PropertiesService.getScriptProperties();
+  let sessao = null;
+  try {
+    sessao = entrar(props.getProperty("EMAIL"), props.getProperty("SENHA"), props.getProperty("TOTP_CHAVE"));
+    const r = UrlFetchApp.fetch(SUPABASE_URL + "/rest/v1/config?select=user_id&limit=1", {
+      method: "get", muteHttpExceptions: true, headers: cabecalhos(sessao)
+    });
+    if (r.getResponseCode() !== 200) throw new Error("Leitura da tabela config falhou (código " + r.getResponseCode() + " " + resumoResposta(r) + ").");
+    const linhas = JSON.parse(r.getContentText()).length;
+    const falhasAntes = Number(props.getProperty("FALHAS_MANTER_ATIVO") || 0);
+    props.deleteProperty("FALHAS_MANTER_ATIVO");
+    Logger.log("Supabase respondeu 200 (config: " + linhas + " linha)" + (falhasAntes ? "; voltou a funcionar depois de " + falhasAntes + " falha(s)" : "") + ".");
+  } catch (erro) {
+    const falhas = Number(props.getProperty("FALHAS_MANTER_ATIVO") || 0) + 1;
+    props.setProperty("FALHAS_MANTER_ATIVO", String(falhas));
+    Logger.log("manterAtivo falhou (" + falhas + "ª seguida): " + erro.message);
+    if (falhas === 4) {
+      MailApp.sendEmail(props.getProperty("EMAIL"), "Controle Financeiro: consulta para manter o Supabase ativo falhou 4 vezes",
+        "A consulta automática a cada 6 horas falhou 4 vezes seguidas (cerca de 1 dia). Se continuar, o Supabase pode pausar o projeto " +
+        "por falta de uso no plano grátis.\n\nÚltimo motivo: " + erro.message +
+        "\n\nPara garantir agora: abra o app (ou o painel do Supabase). Depois me mostre esta mensagem.");
+    }
+  } finally {
+    if (sessao) sair(sessao);
+  }
+}
+
+/** Rode uma vez: cria os agendamentos (backup toda segunda e quinta-feira, entre 8h e 9h de Brasília, e manterAtivo a cada 6 horas)
+ *  e apaga os anteriores. Rodar de novo não duplica. */
 function instalarAgendamento() {
   for (const g of ScriptApp.getProjectTriggers()) {
-    if (["backupMensal", "backupSemanal", "backupRepetir"].indexOf(g.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(g);
+    if (["backupMensal", "backupSemanal", "backupRepetir", "manterAtivo"].indexOf(g.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(g);
   }
   ScriptApp.newTrigger("backupSemanal").timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(8).inTimezone(FUSO).create();
   ScriptApp.newTrigger("backupSemanal").timeBased().onWeekDay(ScriptApp.WeekDay.THURSDAY).atHour(8).inTimezone(FUSO).create();
-  Logger.log("Agendamentos criados: toda segunda-feira e toda quinta-feira, entre 8h e 9h (horário de Brasília).");
+  ScriptApp.newTrigger("manterAtivo").timeBased().everyHours(6).create();
+  Logger.log("Agendamentos criados: backup toda segunda-feira e toda quinta-feira, entre 8h e 9h (horário de Brasília), " +
+    "e manterAtivo a cada 6 horas. Acionadores: " + ScriptApp.getProjectTriggers().length + ".");
 }
