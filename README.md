@@ -11,6 +11,7 @@ App pessoal de controle financeiro: receitas, despesas, cartões de crédito, co
 - A chave do Supabase no código é a publishable, feita para ficar em código público. A secret key e a senha do banco nunca entram no repositório.
 - Gráficos desenhados pelo próprio app em SVG (desde a versão 22). O Chart.js foi removido do repositório em 28/10/2026.
 - Backup automático no Google Drive toda segunda e quinta-feira por Google Apps Script (`backup-drive/Codigo.gs`; o primeiro do mês avisa por e-mail; se falhar, tenta de novo sozinho 1 hora depois e só manda e-mail de falha, com o motivo exato, se a segunda tentativa também falhar); e-mail, senha e chave do autenticador ficam só nas Propriedades do script.
+- Supabase sempre ativo (desde 02/12/2026): no plano grátis o projeto é pausado quando o banco tem pouca consulta numa semana. O mesmo Apps Script roda `manterAtivo` a cada 6 horas: entra com o login do backup, lê 1 linha da tabela `config` (só leitura) e sai; só manda e-mail se falhar 4 vezes seguidas.
 - Scripts do banco na pasta `supabase/` (rodados no SQL Editor do Supabase, em ordem).
 
 ## O que NÃO está neste repositório
