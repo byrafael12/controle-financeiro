@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-JPPjhKQee3N1MVigVJUAAQvUnblc/KASn+tsD/gJRU4='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https://vktqyguhdgawstlbvwkh.supabase.co; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; manifest-src 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-sZdZ3M7SqMPTxdkMP9gz8CGWxWoGty9OFp/InmDtbt8='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https://vktqyguhdgawstlbvwkh.supabase.co; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; manifest-src 'self'">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icone-192.png">
 <meta name="theme-color" content="#2b4c9c">
-<!-- Controle Financeiro, app pessoal. Versão 48, 30/11/2026: excluir conta fixa, supabase-js 2.119.2 e ajustes no Importar. Publicado no GitHub Pages: https://byrafael12.github.io/controle-financeiro/ -->
+<!-- Controle Financeiro, app pessoal. Versão 49, 16/12/2026: Receitas e Despesas do Início abrem os lançamentos e busca destacada. Publicado no GitHub Pages: https://byrafael12.github.io/controle-financeiro/ -->
 <style>
 /* Layout: app de uso diário. Celular: conteúdo em coluna + menu fixo no rodapé + botão "+".
    Windows (>= 900px): menu na lateral esquerda e conteúdo em grade de duas colunas no Início. */
@@ -650,6 +650,21 @@ div.hb { cursor: default; }
 .imp-gravada small { display: block; color: var(--muted); font-size: 12px; }
 /* v48: botão de texto que apaga algo fica vermelho */
 .botao.texto.perigo { color: var(--despesa); }
+/* v49: Receitas e Despesas do Início abrem os lançamentos */
+.mini.mini-link { font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%; -webkit-tap-highlight-color: transparent; }
+.mini.mini-link .rotulo::after { content: " \203A"; color: var(--muted); font-weight: 700; }
+.mini.mini-link:hover { border-color: var(--accent); }
+.mini.mini-link:active { transform: scale(.98); }
+.mini.mini-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* v49: campo Buscar com fundo suave, borda e lupa, para destacar onde digitar */
+#busca.campo-busca { background: var(--accent-soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7389' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-4.2-4.2'/%3E%3C/svg%3E") no-repeat 12px center / 18px 18px;
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); padding-left: 40px; }
+#busca.campo-busca::placeholder { color: var(--muted); opacity: 1; }
+#busca.campo-busca:focus { background-color: var(--surface); border-color: var(--accent); outline: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); outline-offset: 1px; }
+/* v49: no quadro de previstas, receitas e despesas em linhas separadas */
+.pendentes .prev-linha { flex: 1 1 100%; }
+.pendentes .prev-linha .receita { color: var(--receita); }
+.pendentes .prev-linha .despesa { color: var(--despesa); }
 </style>
 </head>
 <body>
@@ -779,8 +794,8 @@ div.hb { cursor: default; }
       <div class="grade-inicio">
         <div class="cartao heroi" id="heroi"></div>
         <div class="trio">
-          <div class="mini"><span class="rotulo">Receitas</span><span class="v num receita" id="kReceitas">R$ 0,00</span><span class="d num" id="kReceitasDet">&nbsp;</span></div>
-          <div class="mini"><span class="rotulo">Despesas</span><span class="v num despesa" id="kDespesas">R$ 0,00</span><span class="d num" id="kDespesasDet">&nbsp;</span></div>
+          <button type="button" class="mini mini-link" data-ir-tipo="receita" aria-label="Receitas: ver os lançamentos de receita do mês"><span class="rotulo">Receitas</span><span class="v num receita" id="kReceitas">R$ 0,00</span><span class="d num" id="kReceitasDet">&nbsp;</span></button>
+          <button type="button" class="mini mini-link" data-ir-tipo="despesa" aria-label="Despesas: ver os lançamentos de despesa do mês"><span class="rotulo">Despesas</span><span class="v num despesa" id="kDespesas">R$ 0,00</span><span class="d num" id="kDespesasDet">&nbsp;</span></button>
           <div class="mini"><span class="rotulo">Saldo</span><span class="v num" id="kSaldo">R$ 0,00</span><span class="d num" id="kGuardado">&nbsp;</span></div>
           <div class="mini"><span class="rotulo">A receber</span><span class="v num" id="kReceber">R$ 0,00</span><span class="d num" id="kReceberDet">&nbsp;</span></div>
         </div>
@@ -988,7 +1003,7 @@ div.hb { cursor: default; }
       <div class="secao">
         <span class="rotulo">Sobre o app</span>
         <div class="cartao info">
-          <span>Versão 48: lançamentos, categorias, análise, cartões, parcelas, contas fixas, reembolsos, orçamento, comprometido futuro, backup, exportação e uso sem internet.</span>
+          <span>Versão 49: lançamentos, categorias, análise, cartões, parcelas, contas fixas, reembolsos, orçamento, comprometido futuro, backup, exportação e uso sem internet.</span>
           <span>Toque no nome para renomear, no quadrado para trocar a cor, e em "Desativar" para tirar a categoria das listas sem perder os lançamentos antigos.</span>
           <span>Seus dados ficam numa área privada da sua conta: mesmo que você compartilhe o link, ninguém mais vê os lançamentos.</span>
           <span id="infoTotal" class="num"></span>
@@ -2655,12 +2670,18 @@ function desenharLista() {
     : "";
 
   // Contas previstas ainda não confirmadas no mês
-  const previstas = lancamentosDaLista().filter(l => l.status === "prevista");
+  const previstas = lancamentosDaLista().filter(l => l.status === "prevista" && (estado.filtroTipo === "todos" || l.tipo === estado.filtroTipo));
   $("pendentes").hidden = previstas.length === 0;
   if (previstas.length) {
-    const soma = previstas.reduce((a, l) => a + l.valorCentavos, 0);
-    $("pendentes").innerHTML = "<span><b>" + previstas.length + (previstas.length === 1 ? " conta prevista" : " contas previstas") +
-      "</b> a confirmar, cerca de <b class=\"num\">" + formatarReais(soma) + "</b></span><span class=\"mudo\">Toque na conta para confirmar valor e data reais.</span>";
+    // v49: uma linha para as receitas previstas e outra para as despesas previstas, cada uma com a própria soma
+    const linhaPrev = (tipo, um, varios) => {
+      const g = previstas.filter(l => l.tipo === tipo);
+      if (!g.length) return "";
+      const soma = g.reduce((a, l) => a + l.valorCentavos, 0);
+      return "<span class=\"prev-linha\"><b>" + g.length + " " + (g.length === 1 ? um : varios) + "</b> a confirmar, cerca de <b class=\"num " + tipo + "\">" + formatarReais(soma) + "</b></span>";
+    };
+    $("pendentes").innerHTML = linhaPrev("receita", "receita prevista", "receitas previstas") + linhaPrev("despesa", "despesa prevista", "despesas previstas") +
+      "<span class=\"mudo\">Toque no lançamento para confirmar valor e data reais.</span>";
   }
   $("tela-lancamentos").classList.toggle("lista-vazia", lista.length === 0);
   $("tabelaLanc").innerHTML = lista.map(l => {
@@ -5032,6 +5053,14 @@ function ligarEventos() {
     $("busca").value = "";
     irPara("lancamentos");
   });
+  document.querySelectorAll("[data-ir-tipo]").forEach(b => b.addEventListener("click", () => {
+    estado.filtroTipo = b.dataset.irTipo;
+    estado.filtroSituacao = "todas";
+    estado.filtroCategoria = "";
+    estado.busca = "";
+    $("busca").value = "";
+    irPara("lancamentos");
+  }));
   $("irAnalise").addEventListener("click", () => irPara("analise"));
   // Análise: período, categorias, toque na categoria e CSV
   document.querySelectorAll("[data-periodo]").forEach(b => b.addEventListener("click", () => { analise.periodo = b.dataset.periodo; lembrar.gravar("periodoAnalise", analise.periodo); desenharAnalise(); }));
