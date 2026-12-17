@@ -4,29 +4,30 @@
  * Roda no Google Apps Script da conta de Rafael, na nuvem do Google. Não depende do notebook.
  *
  * O que faz, toda segunda-feira e toda quinta-feira (entre 8h e 9h, horário de Brasília):
- *   1. Entra no Supabase com o e-mail e a senha guardados nas Propriedades do script.
- *   2. Lê todas as tabelas do app (a RLS só devolve os dados do próprio usuário).
- *   3. Monta o JSON no mesmo formato do botão "Baixar backup" do app (dá para restaurar no app).
- *   4. Grava o arquivo na pasta do Drive informada e confere o tamanho gravado.
- *   5. Marca no app a data do último backup.
- *   6. O primeiro backup de cada mês é o "mensal": só nele vai o e-mail de OK.
+ *   1. Lê todas as tabelas do app pelas funções de backup do banco (backup_ler), com a chave BACKUP_CHAVE.
+ *      Sem login: desde 17/12/2026 o Supabase recusa a verificação em duas etapas feita pelo Apps Script
+ *      ("mfa_ip_address_mismatch": o Google faz o pedido do código e a confirmação por endereços de internet diferentes).
+ *      O banco guarda só a impressão digital (SHA-256) da chave e devolve só os dados do dono dela (supabase/09-backup-por-chave.sql).
+ *   2. Monta o JSON no mesmo formato do botão "Baixar backup" do app (dá para restaurar no app).
+ *   3. Grava o arquivo na pasta do Drive informada e confere o tamanho gravado.
+ *   4. Marca no app a data do último backup (backup_marcar).
+ *   5. O primeiro backup de cada mês é o "mensal": só nele vai o e-mail de OK.
  *      Se falhar, tenta de novo sozinho 1 hora depois (backupRepetir); o e-mail de FALHOU só vai se a segunda tentativa
  *      também falhar, com o motivo exato das duas (desde 09/11/2026). Se a segunda der certo, vai um e-mail avisando.
- *   7. Organiza a pasta: guarda os mensais dos últimos 24 meses e os 16 backups mais recentes (cerca de 8 semanas);
+ *   6. Organiza a pasta: guarda os mensais dos últimos 24 meses e os 16 backups mais recentes (cerca de 8 semanas);
  *      os mais antigos vão para a lixeira do Drive (recuperáveis por 30 dias).
  *
  * Manter o Supabase ativo (desde 02/12/2026): o plano grátis pausa o projeto quando o banco tem pouca consulta
- * numa semana. A cada 6 horas, "manterAtivo" entra com o mesmo login do backup, lê 1 linha da tabela config
- * (só leitura, nada muda) e sai. Falha isolada não manda e-mail; 4 falhas seguidas (1 dia) mandam 1 e-mail.
+ * numa semana. A cada 6 horas, "manterAtivo" faz uma consulta pequena (backup_ping, só leitura, nada muda).
+ * Falha isolada não manda e-mail; 4 falhas seguidas (1 dia) mandam 1 e-mail.
  *
- * Configuração (uma vez): Configurações do projeto > Propriedades do script:
- *   EMAIL     e-mail de login do app
- *   SENHA     senha de login do app (fica só nesta conta Google; nunca vai para o GitHub)
- *   PASTA_ID  id da pasta do Drive (o trecho final do endereço da pasta)
- *   TOTP_CHAVE chave de configuração do Google Authenticator (mostrada pelo app ao ativar a
- *              verificação em duas etapas). Com ela o script gera o código de 6 dígitos sozinho.
- * Depois rode uma vez "testarAgora" e uma vez "instalarAgendamento" (cria 3 acionadores: backup na segunda,
- * backup na quinta e manterAtivo a cada 6 horas). Para testar o manterAtivo na hora, rode "manterAtivo".
+ * Configuração: Configurações do projeto > Propriedades do script:
+ *   EMAIL        e-mail para os avisos de OK e FALHOU (e o e-mail de login do app, usado no comando de criarChaveBackup)
+ *   PASTA_ID     id da pasta do Drive (o trecho final do endereço da pasta)
+ *   BACKUP_CHAVE criada pela função "criarChaveBackup" (não digite à mão). Não mostre a ninguém.
+ * SENHA e TOTP_CHAVE não são mais usadas desde 17/12/2026: depois do primeiro backup OK, apague as duas.
+ * Primeira vez: rode "criarChaveBackup", cole no SQL Editor do Supabase o comando que ele mostrar, rode "testarAgora"
+ * e uma vez "instalarAgendamento" (3 acionadores: backup na segunda, backup na quinta e manterAtivo a cada 6 horas).
  */
 
 const SUPABASE_URL = "https://vktqyguhdgawstlbvwkh.supabase.co";
@@ -156,85 +157,70 @@ function testarAgora() {
 }
 
 function fazerBackup(props) {
-  const email = props.getProperty("EMAIL");
-  const senha = props.getProperty("SENHA");
+  const chave = props.getProperty("BACKUP_CHAVE");
   const pastaId = props.getProperty("PASTA_ID");
-  if (!email || !senha || !pastaId) throw new Error("Faltam EMAIL, SENHA ou PASTA_ID nas Propriedades do script.");
+  if (!chave) throw new Error("Falta a BACKUP_CHAVE nas Propriedades do script. Rode criarChaveBackup e siga o que ele mostrar.");
+  if (!pastaId) throw new Error("Falta a PASTA_ID nas Propriedades do script.");
 
-  const sessao = entrar(email, senha, props.getProperty("TOTP_CHAVE"));
-  try {
-    const colecoes = {};
-    for (const t of TABELAS) colecoes[t.colecao] = lerTabela(sessao, t);
-    if (!colecoes.lancamentos.length) throw new Error("O banco devolveu 0 lançamentos. Backup não gravado, para não guardar um arquivo vazio.");
-    if (!colecoes.categorias.length) throw new Error("O banco devolveu 0 categorias. Backup não gravado.");
-    conferirLancamentos(colecoes.lancamentos);
+  const colecoes = {};
+  for (const t of TABELAS) colecoes[t.colecao] = lerTabela(chave, t);
+  if (!colecoes.lancamentos.length) throw new Error("O banco devolveu 0 lançamentos. Backup não gravado, para não guardar um arquivo vazio.");
+  if (!colecoes.categorias.length) throw new Error("O banco devolveu 0 categorias. Backup não gravado.");
+  conferirLancamentos(colecoes.lancamentos);
 
-    const agora = new Date();
-    const dados = { app: "controle-financeiro", versaoEsquema: 1, geradoEm: agora.toISOString(), origem: "backup-automatico-apps-script", colecoes: colecoes };
-    const texto = JSON.stringify(dados, null, 1);
-    const nome = "backup-controle-financeiro-" + Utilities.formatDate(agora, FUSO, "yyyy-MM-dd") + ".json";
+  const agora = new Date();
+  const dados = { app: "controle-financeiro", versaoEsquema: 1, geradoEm: agora.toISOString(), origem: "backup-automatico-apps-script", colecoes: colecoes };
+  const texto = JSON.stringify(dados, null, 1);
+  const nome = "backup-controle-financeiro-" + Utilities.formatDate(agora, FUSO, "yyyy-MM-dd") + ".json";
 
-    const pasta = DriveApp.getFolderById(pastaId);
-    const arquivo = pasta.createFile(Utilities.newBlob(texto, "application/json", nome));
-    const tamanhoGravado = arquivo.getSize();
-    const tamanhoEsperado = Utilities.newBlob(texto).getBytes().length;
-    if (tamanhoGravado !== tamanhoEsperado) throw new Error("Arquivo gravado com tamanho diferente (" + tamanhoGravado + " de " + tamanhoEsperado + " bytes).");
+  const pasta = DriveApp.getFolderById(pastaId);
+  const arquivo = pasta.createFile(Utilities.newBlob(texto, "application/json", nome));
+  const tamanhoGravado = arquivo.getSize();
+  const tamanhoEsperado = Utilities.newBlob(texto).getBytes().length;
+  if (tamanhoGravado !== tamanhoEsperado) throw new Error("Arquivo gravado com tamanho diferente (" + tamanhoGravado + " de " + tamanhoEsperado + " bytes).");
 
-    marcarUltimoBackup(sessao, agora.toISOString());
-    return {
-      arquivo: nome, tamanho: tamanhoGravado, lancamentos: colecoes.lancamentos.length, categorias: colecoes.categorias.length,
-      cartoes: colecoes.cartoes.length, fixas: colecoes.contasFixas.length, linkPasta: pasta.getUrl()
-    };
-  } finally {
-    sair(sessao);
-  }
+  marcarUltimoBackup(chave, agora.toISOString());
+  return {
+    arquivo: nome, tamanho: tamanhoGravado, lancamentos: colecoes.lancamentos.length, categorias: colecoes.categorias.length,
+    cartoes: colecoes.cartoes.length, fixas: colecoes.contasFixas.length, linkPasta: pasta.getUrl()
+  };
 }
 
-function entrar(email, senha, chaveTotp) {
-  const r = UrlFetchApp.fetch(SUPABASE_URL + "/auth/v1/token?grant_type=password", {
+// Chama uma função de backup do banco (supabase/09-backup-por-chave.sql) pela chave pública. Sem login.
+function chamarFuncao(nome, corpo) {
+  const r = UrlFetchApp.fetch(SUPABASE_URL + "/rest/v1/rpc/" + nome, {
     method: "post", contentType: "application/json", muteHttpExceptions: true,
-    headers: { apikey: SUPABASE_CHAVE_PUBLICA },
-    payload: JSON.stringify({ email: email, password: senha })
+    headers: { apikey: SUPABASE_CHAVE_PUBLICA, Authorization: "Bearer " + SUPABASE_CHAVE_PUBLICA },
+    payload: JSON.stringify(corpo)
   });
-  if (r.getResponseCode() !== 200) {
-    throw new Error("Login no Supabase falhou (código " + r.getResponseCode() + "). Confira EMAIL e SENHA nas Propriedades do script.");
-  }
-  const corpo = JSON.parse(r.getContentText());
-  const sessao = { token: corpo.access_token, uid: corpo.user.id };
-  // Verificação em duas etapas: sem ela o banco devolve as tabelas vazias
-  const fator = (corpo.user.factors || []).find(function (f) { return f.factor_type === "totp" && f.status === "verified"; });
-  if (!fator) return sessao;
-  if (!chaveTotp) throw new Error("A verificação em duas etapas está ativa, mas falta a TOTP_CHAVE nas Propriedades do script.");
-  // Até 4 tentativas, cada uma com um código novo (espera o próximo intervalo de 30 s; se o Supabase pedir calma, espera 1 min).
-  // As respostas do Supabase vão para a mensagem de erro, para o e-mail dizer o motivo exato.
-  const respostas = [];
-  let ultimoStatus = 0;
-  for (let tentativa = 0; tentativa < 4; tentativa++) {
-    if (tentativa > 0) Utilities.sleep(ultimoStatus === 429 ? 60000 : 30000 - (Date.now() % 30000) + 1500);
-    const hora = Utilities.formatDate(new Date(), FUSO, "HH:mm:ss");
-    const desafio = UrlFetchApp.fetch(SUPABASE_URL + "/auth/v1/factors/" + fator.id + "/challenge", {
-      method: "post", contentType: "application/json", muteHttpExceptions: true, headers: cabecalhos(sessao), payload: "{}"
-    });
-    if (desafio.getResponseCode() !== 200) {
-      ultimoStatus = desafio.getResponseCode();
-      respostas.push(hora + " início da verificação: " + ultimoStatus + " " + resumoResposta(desafio));
-      continue;
-    }
-    const v = UrlFetchApp.fetch(SUPABASE_URL + "/auth/v1/factors/" + fator.id + "/verify", {
-      method: "post", contentType: "application/json", muteHttpExceptions: true, headers: cabecalhos(sessao),
-      payload: JSON.stringify({ challenge_id: JSON.parse(desafio.getContentText()).id, code: gerarCodigoTotp(chaveTotp) })
-    });
-    if (v.getResponseCode() === 200) {
-      const s2 = JSON.parse(v.getContentText());
-      sessao.token = s2.access_token;
-      if (respostas.length) Logger.log("Verificação em duas etapas aceita na tentativa " + (tentativa + 1) + ". Antes: " + respostas.join(" | "));
-      return sessao;
-    }
-    ultimoStatus = v.getResponseCode();
-    respostas.push(hora + " código: " + ultimoStatus + " " + resumoResposta(v));
-  }
-  throw new Error("Verificação em duas etapas recusada nas 4 tentativas. Respostas do Supabase: " + respostas.join(" | ") +
-    ". Se todas disserem código inválido (invalid), confira a TOTP_CHAVE nas Propriedades do script; se disserem 429, foi excesso de tentativas e passa sozinho.");
+  const codigo = r.getResponseCode();
+  if (codigo === 200) return JSON.parse(r.getContentText());
+  const motivo = resumoResposta(r);
+  if (/recusada/i.test(motivo)) throw new Error("Chave de backup recusada pelo banco (" + nome + "). Confira a BACKUP_CHAVE: rode criarChaveBackup e siga o que ele mostrar.");
+  if (codigo === 404) throw new Error("Função " + nome + " não encontrada no banco (código 404). Rode supabase/09-backup-por-chave.sql no SQL Editor.");
+  throw new Error("Chamada " + nome + " falhou (código " + codigo + " " + motivo + ").");
+}
+
+/**
+ * Rode uma vez pelo botão Executar: cria a chave do backup, guarda em BACKUP_CHAVE e mostra no registro o comando
+ * para colar no SQL Editor do Supabase. A chave em si não aparece em lugar nenhum; o comando leva só a impressão digital dela.
+ * Se já existir uma chave, ela é trocada por uma nova (a antiga para de funcionar quando o comando novo for rodado).
+ */
+function criarChaveBackup() {
+  const props = PropertiesService.getScriptProperties();
+  const chave = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, "");
+  props.setProperty("BACKUP_CHAVE", chave);
+  const email = props.getProperty("EMAIL") || "SEU-EMAIL-DE-LOGIN-DO-APP";
+  Logger.log("Chave criada e guardada em BACKUP_CHAVE. Agora cole este comando no SQL Editor do Supabase (projeto vktqyguhdgawstlbvwkh) e clique em Run:\n\n" +
+    "insert into public.backup_chave (user_id, hash_chave) select id, '" + impressaoDigital(chave) + "' from auth.users where email = '" + email +
+    "' on conflict (id) do update set user_id = excluded.user_id, hash_chave = excluded.hash_chave, criado_em = now();\n\n" +
+    "O resultado deve ser \"Success. No rows returned\" (1 linha gravada). Depois rode testarAgora aqui.");
+}
+
+// SHA-256 da chave, em hexadecimal (o mesmo cálculo que o banco faz)
+function impressaoDigital(chave) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, chave, Utilities.Charset.UTF_8)
+    .map(function (b) { return ((b & 255) + 256).toString(16).slice(1); }).join("");
 }
 
 // Resumo curto da resposta de erro do Supabase (código e mensagem), sem dados sensíveis
@@ -248,45 +234,12 @@ function resumoResposta(r) {
   }
 }
 
-// Código de 6 dígitos (padrão TOTP, o mesmo do Google Authenticator): HMAC-SHA1 a cada 30 segundos
-function gerarCodigoTotp(chave) {
-  const alfabeto = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  let bits = "";
-  for (const ch of String(chave).toUpperCase().replace(/[^A-Z2-7]/g, "")) bits += alfabeto.indexOf(ch).toString(2).padStart(5, "0");
-  const chaveBytes = [];
-  for (let i = 0; i + 8 <= bits.length; i += 8) chaveBytes.push(paraByte(parseInt(bits.slice(i, i + 8), 2)));
-  let contador = Math.floor(Date.now() / 30000);
-  const mensagem = [];
-  for (let i = 7; i >= 0; i--) { mensagem[i] = paraByte(contador % 256); contador = Math.floor(contador / 256); }
-  const h = Utilities.computeHmacSignature(Utilities.MacAlgorithm.HMAC_SHA_1, mensagem, chaveBytes).map(function (b) { return b & 255; });
-  const o = h[19] & 15;
-  const numero = ((h[o] & 127) * 16777216) + (h[o + 1] * 65536) + (h[o + 2] * 256) + h[o + 3];
-  return String(numero % 1000000).padStart(6, "0");
-}
-
-function paraByte(n) { return n > 127 ? n - 256 : n; }
-
-function sair(sessao) {
-  try {
-    UrlFetchApp.fetch(SUPABASE_URL + "/auth/v1/logout", {
-      method: "post", muteHttpExceptions: true,
-      headers: { apikey: SUPABASE_CHAVE_PUBLICA, Authorization: "Bearer " + sessao.token }
-    });
-  } catch (e) { /* sair é só limpeza */ }
-}
-
-function cabecalhos(sessao) {
-  return { apikey: SUPABASE_CHAVE_PUBLICA, Authorization: "Bearer " + sessao.token };
-}
-
 // Lê a tabela inteira em páginas de 1000 (limite do Supabase por pedido)
-function lerTabela(sessao, t) {
+function lerTabela(chave, t) {
   const docs = [];
   for (let inicio = 0; ; inicio += 1000) {
-    const url = SUPABASE_URL + "/rest/v1/" + t.tabela + "?select=*&order=" + t.ordem + ".asc&limit=1000&offset=" + inicio;
-    const r = UrlFetchApp.fetch(url, { method: "get", muteHttpExceptions: true, headers: cabecalhos(sessao) });
-    if (r.getResponseCode() !== 200) throw new Error("Não consegui ler " + t.tabela + " (código " + r.getResponseCode() + ").");
-    const linhas = JSON.parse(r.getContentText());
+    const linhas = chamarFuncao("backup_ler", { chave: chave, tabela: t.tabela, inicio: inicio });
+    if (!Array.isArray(linhas)) throw new Error("Não consegui ler " + t.tabela + " (resposta inesperada do banco).");
     for (const linha of linhas) {
       const doc = { id: t.chave ? linha[t.chave] : "geral" };
       for (const coluna in t.campos) if (coluna in linha) doc[t.campos[coluna]] = linha[coluna];
@@ -309,30 +262,26 @@ function conferirLancamentos(lancs) {
 }
 
 // Faz o app parar de mostrar o lembrete "backup deste mês ainda não foi baixado"
-function marcarUltimoBackup(sessao, quando) {
-  const r = UrlFetchApp.fetch(SUPABASE_URL + "/rest/v1/config?user_id=eq." + sessao.uid, {
-    method: "patch", contentType: "application/json", muteHttpExceptions: true,
-    headers: Object.assign(cabecalhos(sessao), { Prefer: "return=minimal" }),
-    payload: JSON.stringify({ ultimo_backup_baixado: quando })
-  });
-  if (r.getResponseCode() >= 300) Logger.log("Aviso: não consegui marcar a data do backup no app (código " + r.getResponseCode() + ").");
+function marcarUltimoBackup(chave, quando) {
+  try {
+    const n = chamarFuncao("backup_marcar", { chave: chave, quando: quando });
+    if (n !== 1) Logger.log("Aviso: a data do backup não foi marcada no app (" + n + " linhas).");
+  } catch (e) {
+    Logger.log("Aviso: não consegui marcar a data do backup no app (" + e.message + ").");
+  }
 }
 
 /**
  * Agendado a cada 6 horas: uma consulta pequena ao banco, para o Supabase não pausar o projeto por falta de uso.
- * Entra com o login do backup (senha + código), lê 1 linha da tabela config (a RLS só devolve a do próprio usuário) e sai.
- * Nada é gravado. Falha isolada fica só no registro; na 4ª falha seguida (cerca de 1 dia) vai 1 e-mail.
+ * Chama backup_ping com a BACKUP_CHAVE (conta 1 linha da tabela config do dono da chave). Nada é gravado.
+ * Falha isolada fica só no registro; na 4ª falha seguida (cerca de 1 dia) vai 1 e-mail.
  */
 function manterAtivo() {
   const props = PropertiesService.getScriptProperties();
-  let sessao = null;
   try {
-    sessao = entrar(props.getProperty("EMAIL"), props.getProperty("SENHA"), props.getProperty("TOTP_CHAVE"));
-    const r = UrlFetchApp.fetch(SUPABASE_URL + "/rest/v1/config?select=user_id&limit=1", {
-      method: "get", muteHttpExceptions: true, headers: cabecalhos(sessao)
-    });
-    if (r.getResponseCode() !== 200) throw new Error("Leitura da tabela config falhou (código " + r.getResponseCode() + " " + resumoResposta(r) + ").");
-    const linhas = JSON.parse(r.getContentText()).length;
+    const chave = props.getProperty("BACKUP_CHAVE");
+    if (!chave) throw new Error("Falta a BACKUP_CHAVE nas Propriedades do script. Rode criarChaveBackup.");
+    const linhas = chamarFuncao("backup_ping", { chave: chave });
     const falhasAntes = Number(props.getProperty("FALHAS_MANTER_ATIVO") || 0);
     props.deleteProperty("FALHAS_MANTER_ATIVO");
     Logger.log("Supabase respondeu 200 (config: " + linhas + " linha)" + (falhasAntes ? "; voltou a funcionar depois de " + falhasAntes + " falha(s)" : "") + ".");
@@ -346,8 +295,6 @@ function manterAtivo() {
         "por falta de uso no plano grátis.\n\nÚltimo motivo: " + erro.message +
         "\n\nPara garantir agora: abra o app (ou o painel do Supabase). Depois me mostre esta mensagem.");
     }
-  } finally {
-    if (sessao) sair(sessao);
   }
 }
 
