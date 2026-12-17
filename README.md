@@ -10,8 +10,8 @@ App pessoal de controle financeiro: receitas, despesas, cartões de crédito, co
 - Cada tabela tem Row Level Security (RLS) forçada: cada pessoa logada só lê e grava as próprias linhas; sem login não há acesso.
 - A chave do Supabase no código é a publishable, feita para ficar em código público. A secret key e a senha do banco nunca entram no repositório.
 - Gráficos desenhados pelo próprio app em SVG (desde a versão 22). O Chart.js foi removido do repositório em 28/10/2026.
-- Backup automático no Google Drive toda segunda e quinta-feira por Google Apps Script (`backup-drive/Codigo.gs`; o primeiro do mês avisa por e-mail; se falhar, tenta de novo sozinho 1 hora depois e só manda e-mail de falha, com o motivo exato, se a segunda tentativa também falhar); e-mail, senha e chave do autenticador ficam só nas Propriedades do script.
-- Supabase sempre ativo (desde 02/12/2026): no plano grátis o projeto é pausado quando o banco tem pouca consulta numa semana. O mesmo Apps Script roda `manterAtivo` a cada 6 horas: entra com o login do backup, lê 1 linha da tabela `config` (só leitura) e sai; só manda e-mail se falhar 4 vezes seguidas.
+- Backup automático no Google Drive toda segunda e quinta-feira por Google Apps Script (`backup-drive/Codigo.gs`; o primeiro do mês avisa por e-mail; se falhar, tenta de novo sozinho 1 hora depois e só manda e-mail de falha, com o motivo exato, se a segunda tentativa também falhar); desde 17/12/2026 o script não faz login: lê os dados pelas funções `backup_ler`, `backup_marcar` e `backup_ping` (`supabase/09-backup-por-chave.sql`) com uma chave longa e aleatória guardada só nas Propriedades do script. O banco guarda apenas o SHA-256 da chave e devolve só os dados do dono dela. Motivo: o Supabase recusa a verificação em duas etapas vinda do Apps Script (`mfa_ip_address_mismatch`, o Google usa endereços de internet diferentes no pedido do código e na confirmação).
+- Supabase sempre ativo (desde 02/12/2026): no plano grátis o projeto é pausado quando o banco tem pouca consulta numa semana. O mesmo Apps Script roda `manterAtivo` a cada 6 horas: chama `backup_ping` com a chave do backup (só leitura); só manda e-mail se falhar 4 vezes seguidas.
 - Scripts do banco na pasta `supabase/` (rodados no SQL Editor do Supabase, em ordem).
 
 ## O que NÃO está neste repositório
@@ -38,7 +38,7 @@ App pessoal de controle financeiro: receitas, despesas, cartões de crédito, co
 
 | Risco OWASP | O que o app faz |
 | --- | --- |
-| A01 Controle de acesso | RLS forçada em todas as tabelas: cada usuário só vê as próprias linhas; sem login não há acesso; política restritiva exige `aal2` (senha + código) |
+| A01 Controle de acesso | RLS forçada em todas as tabelas: cada usuário só vê as próprias linhas; sem login não há acesso; política restritiva exige `aal2` (senha + código). Exceção só de leitura para o backup automático: 3 funções que exigem a chave do backup (o banco guarda só o SHA-256) e não abrem nenhuma tabela pela API |
 | A02 Falhas criptográficas | HTTPS em tudo (GitHub Pages e Supabase); senhas guardadas pelo Supabase Auth, nunca no app |
 | A03 Injeção | Todo texto do banco é escapado antes de ir para a tela; CSP só executa o script do próprio app (hash) e as bibliotecas de `lib/`; o banco valida tipos e formatos |
 | A04 Design inseguro | Valores em centavos inteiros; restrições no banco (tipo, status, competência, tamanhos) |
